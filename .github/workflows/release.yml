@@ -1,28 +1,26 @@
 name: Release
 
-# Manual, explicitly confirmed release workflow.
+# Release workflow (guide §6): builds both platform ZIPs, generates the
+# combined release-assets.json and publishes a non-draft GitHub Release whose
+# Pre-release flag matches the manifest version suffix.
 #
-# The updated guide (§6 / appendix B.9) confirms MediaProcessing is now supported
-# by the host store, lumichera_plugins_control (fixed commit b6bdad1) and the
-# lumichera_plugin_registry rules; the release flow is the same as Storage.
-# However, until local integration (appendix B.7) and the release acceptance
-# checklist (§8 / §8.5) are completed, do not submit a registration PR or upload
-# a Release candidate. This workflow therefore stays manual with a
-# confirm_publish=PUBLISH gate. After acceptance, switch the trigger to:
-#   on:
-#     push:
-#       tags: ["v*"]
-# and remove the confirm_publish gate.
+# Triggers:
+#   - push of a v* tag (standard flow; tag must equal v<manifest.version>)
+#   - workflow_dispatch with an explicit existing tag (for publishing a tag that
+#     already exists)
+#
+# Before publishing, the release acceptance checklist (§8 / §8.5) must be
+# completed for the target host platform.
 
 on:
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
     inputs:
       tag:
         description: "Existing Git tag to publish (format: v<manifest.version>)"
-        required: true
-      confirm_publish:
-        description: "Type PUBLISH to confirm creating a public GitHub Release"
-        required: true
+        required: false
         default: ""
 
 permissions:
@@ -30,7 +28,7 @@ permissions:
 
 jobs:
   verify-tag:
-    name: Verify confirmation and tag
+    name: Verify tag and prerelease flag
     runs-on: ubuntu-22.04
     outputs:
       tag: ${{ steps.check.outputs.tag }}
@@ -41,29 +39,25 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Validate confirmation, tag and prerelease flag
+      - name: Validate tag and prerelease flag
         id: check
         env:
           INPUT_TAG: ${{ inputs.tag }}
-          CONFIRM_PUBLISH: ${{ inputs.confirm_publish }}
         run: |
           set -euo pipefail
-          if [ "$CONFIRM_PUBLISH" != "PUBLISH" ]; then
-            echo "::error::confirm_publish must be exactly PUBLISH"
-            exit 1
-          fi
-          case "$INPUT_TAG" in
+          TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          case "$TAG" in
             v*) ;;
-            *) echo "::error::tag must start with lowercase v"; exit 1 ;;
+            *) echo "::error::tag ${TAG} must start with lowercase v"; exit 1 ;;
           esac
-          if ! git rev-parse -q --verify "refs/tags/${INPUT_TAG}" >/dev/null; then
-            echo "::error::tag ${INPUT_TAG} does not exist in the repository"
+          if ! git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "::error::tag ${TAG} does not exist in the repository"
             exit 1
           fi
-          git checkout --detach "refs/tags/${INPUT_TAG}"
+          git checkout --detach "refs/tags/${TAG}"
           VERSION=$(python3 -c "import json;print(json.load(open('manifest.json'))['version'])")
-          if [ "v${VERSION}" != "$INPUT_TAG" ]; then
-            echo "::error::tag ${INPUT_TAG} does not match manifest.version ${VERSION}"
+          if [ "v${VERSION}" != "$TAG" ]; then
+            echo "::error::tag ${TAG} does not match manifest.version ${VERSION}"
             exit 1
           fi
           case "$VERSION" in
@@ -73,7 +67,7 @@ jobs:
           case "$VERSION" in
             *-*) PRERELEASE=true ;;
           esac
-          echo "tag=${INPUT_TAG}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
 
@@ -84,7 +78,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.verify-tag.outputs.tag }}
           fetch-depth: 0
 
       - uses: actions/setup-go@v5
@@ -132,7 +126,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.verify-tag.outputs.tag }}
           fetch-depth: 0
 
       - uses: actions/setup-go@v5
@@ -169,7 +163,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.verify-tag.outputs.tag }}
           fetch-depth: 0
 
       - uses: actions/setup-go@v5
