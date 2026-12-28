@@ -2,11 +2,13 @@ name: Release
 
 # Manual, explicitly confirmed release workflow.
 #
-# The guide (§6 / appendix B.9) states that MediaProcessing packages cannot be
-# published to the official Registry yet (control/registry tools do not accept
-# the type and the host store rejects managed non-Storage packages). For that
-# reason this workflow is NOT triggered by pushing tags.
-# Once store/Registry support lands, switch the trigger back to:
+# The updated guide (§6 / appendix B.9) confirms MediaProcessing is now supported
+# by the host store, lumichera_plugins_control (fixed commit b6bdad1) and the
+# lumichera_plugin_registry rules; the release flow is the same as Storage.
+# However, until local integration (appendix B.7) and the release acceptance
+# checklist (§8 / §8.5) are completed, do not submit a registration PR or upload
+# a Release candidate. This workflow therefore stays manual with a
+# confirm_publish=PUBLISH gate. After acceptance, switch the trigger to:
 #   on:
 #     push:
 #       tags: ["v*"]

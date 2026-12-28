@@ -49,10 +49,10 @@ go run ./cmd/pack -mode assets  -manifest manifest.json -staging dist\staging -d
 
 `-mode assets` requires every listed platform ZIP to exist in `dist/` and writes the complete `dist/release-assets.json`; build scripts intentionally do not emit a partial single-platform `release-assets.json`.
 
-- [.github/workflows/ci.yml](.github/workflows/ci.yml) builds, tests, self-checks and packages both platforms on every push/PR.
+- [.github/workflows/ci.yml](.github/workflows/ci.yml) builds, tests, self-checks and packages both platforms on every push/PR and uploads the resulting ZIPs as `ci-windows-amd64` / `ci-linux-amd64` artifacts (useful for running the static `inspect` / `verify-release` checks before publishing).
 - [.github/workflows/release.yml](.github/workflows/release.yml) is a **manual** `workflow_dispatch` workflow: it requires `confirm_publish=PUBLISH` and an existing `v<version>` tag, validates the tag against `manifest.version`, builds both platform ZIPs, generates the combined `release-assets.json`, and publishes a non-draft GitHub Release whose `prerelease` flag matches the version suffix. Pushing a tag alone does not publish anything.
 
-> **Publication status**: `lumichera_plugin_registry` / `lumichera_plugins_control` do not recognize the `MediaProcessing` type and the host rejects `managed` non-`Storage` packages from the store (`ErrManagedNonStorage`) yet. Until that support lands, distribute via local package layout (guide appendix B.7); pushing tags does not trigger a release, and do not run the release workflow or open a Registry registration.
+> **Publication status** (guide updated): the host store, `lumichera_plugins_control` (fixed commit `b6bdad1`) and the `lumichera_plugin_registry` rules/scripts now support `MediaProcessing`; the release flow is the same as `Storage`. Before opening a registration PR (`registry/plugins/lumichera_media_ffmpeg.yaml`) or uploading a Release candidate, complete local integration (guide appendix B.7) and the release acceptance checklist (§8 Managed MediaProcessing / §8.5): target host version, OS/arch, plugin version and attachment SHA-256 record, mTLS/gRPC `Health.Check`, `ready` status, `codecs` / `m3u8` / `ts` requests, upgrade/rollback and revocation blocking. Static checks with `inspect` / `verify-release` at `b6bdad1` pass for the Windows package; the combined `release-assets.json` requires both platform ZIPs.
 
 ### Manual self-check
 

@@ -91,6 +91,13 @@ jobs:
         shell: pwsh
         run: ./scripts/build.ps1 -Targets windows/amd64
 
+      - name: Upload windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-windows-amd64
+          path: dist/*.zip
+          if-no-files-found: error
+
   media-linux:
     name: Media plugin build & package (linux/amd64)
     runs-on: ubuntu-22.04
@@ -118,3 +125,10 @@ jobs:
 
       - name: Build, test, self-check and package
         run: bash scripts/build-linux.sh
+
+      - name: Upload linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-linux-amd64
+          path: dist/*.zip
+          if-no-files-found: error
