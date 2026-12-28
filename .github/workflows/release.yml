@@ -1,0 +1,198 @@
+name: Release
+
+# Manual, explicitly confirmed release workflow.
+#
+# The guide (§6 / appendix B.9) states that MediaProcessing packages cannot be
+# published to the official Registry yet (control/registry tools do not accept
+# the type and the host store rejects managed non-Storage packages). For that
+# reason this workflow is NOT triggered by pushing tags.
+# Once store/Registry support lands, switch the trigger back to:
+#   on:
+#     push:
+#       tags: ["v*"]
+# and remove the confirm_publish gate.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing Git tag to publish (format: v<manifest.version>)"
+        required: true
+      confirm_publish:
+        description: "Type PUBLISH to confirm creating a public GitHub Release"
+        required: true
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  verify-tag:
+    name: Verify confirmation and tag
+    runs-on: ubuntu-22.04
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      version: ${{ steps.check.outputs.version }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate confirmation, tag and prerelease flag
+        id: check
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          CONFIRM_PUBLISH: ${{ inputs.confirm_publish }}
+        run: |
+          set -euo pipefail
+          if [ "$CONFIRM_PUBLISH" != "PUBLISH" ]; then
+            echo "::error::confirm_publish must be exactly PUBLISH"
+            exit 1
+          fi
+          case "$INPUT_TAG" in
+            v*) ;;
+            *) echo "::error::tag must start with lowercase v"; exit 1 ;;
+          esac
+          if ! git rev-parse -q --verify "refs/tags/${INPUT_TAG}" >/dev/null; then
+            echo "::error::tag ${INPUT_TAG} does not exist in the repository"
+            exit 1
+          fi
+          git checkout --detach "refs/tags/${INPUT_TAG}"
+          VERSION=$(python3 -c "import json;print(json.load(open('manifest.json'))['version'])")
+          if [ "v${VERSION}" != "$INPUT_TAG" ]; then
+            echo "::error::tag ${INPUT_TAG} does not match manifest.version ${VERSION}"
+            exit 1
+          fi
+          case "$VERSION" in
+            *+*) echo "::error::manifest.version must not contain +build metadata"; exit 1 ;;
+          esac
+          PRERELEASE=false
+          case "$VERSION" in
+            *-*) PRERELEASE=true ;;
+          esac
+          echo "tag=${INPUT_TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+
+  windows:
+    name: Build windows/amd64 artifact
+    needs: verify-tag
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Ensure pkg-config is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command pkg-config -ErrorAction SilentlyContinue)) {
+            choco install pkgconfiglite -y --no-progress
+          }
+
+      - name: Install FFmpeg 7.0.2 shared build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'ffmpeg-7.0.2-full_build-shared.zip'
+          Invoke-WebRequest -Uri 'https://github.com/GyanD/codexffmpeg/releases/download/7.0.2/ffmpeg-7.0.2-full_build-shared.zip' -OutFile $zip
+          $extract = Join-Path $env:RUNNER_TEMP 'ffmpeg-7.0.2-win64'
+          if (Test-Path -LiteralPath $extract) { Remove-Item -LiteralPath $extract -Recurse -Force }
+          Expand-Archive -Path $zip -DestinationPath $extract -Force
+          $src = Get-ChildItem -LiteralPath $extract -Directory | Select-Object -First 1
+          if (-not $src) { throw 'FFmpeg archive did not contain a top-level directory' }
+          New-Item -ItemType Directory -Force -Path dev | Out-Null
+          $dst = Join-Path 'dev' 'n7.0.2'
+          if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Recurse -Force }
+          Copy-Item -LiteralPath $src.FullName -Destination $dst -Recurse -Force
+
+      - name: Build, test, self-check and package
+        shell: pwsh
+        run: ./scripts/build.ps1 -Targets windows/amd64
+
+      - name: Upload windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-zip
+          path: dist/*.zip
+          if-no-files-found: error
+
+  linux:
+    name: Build linux/amd64 artifact
+    needs: verify-tag
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install FFmpeg build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential nasm pkg-config git curl xz-utils ca-certificates patchelf \
+            zlib1g-dev libx264-dev libx265-dev libvpx-dev libdav1d-dev libopus-dev libva-dev
+
+      - name: Cache FFmpeg 7.0.2 linux prefix
+        uses: actions/cache@v4
+        with:
+          path: dev/n7.0.2-linux
+          key: ffmpeg-7.0.2-linux-amd64-${{ hashFiles('scripts/build-ffmpeg-linux.sh') }}
+
+      - name: Build, test, self-check and package
+        run: bash scripts/build-linux.sh
+
+      - name: Upload linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-zip
+          path: dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [verify-tag, windows, linux]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Download platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate release-assets.json
+        run: |
+          go run ./cmd/pack -mode assets -manifest manifest.json -staging dist/staging -dist dist -targets windows/amd64,linux/amd64
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify-tag.outputs.tag }}
+          PRERELEASE: ${{ needs.verify-tag.outputs.prerelease }}
+        run: |
+          EXTRAS=()
+          if [ "$PRERELEASE" = "true" ]; then
+            EXTRAS+=(--prerelease)
+          fi
+          gh release create "$TAG" dist/*.zip dist/release-assets.json \
+            --title "$TAG" --generate-notes --verify-tag "${EXTRAS[@]}"

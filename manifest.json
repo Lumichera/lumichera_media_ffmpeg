@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "id": "lumichera_media_ffmpeg",
+  "kind": "expand",
+  "type": "MediaProcessing",
+  "name": "FFmpeg Media Processing Plugin",
+  "version": "1.0.0",
+  "author": "Lumichera",
+  "homepage": "https://github.com/Lumichera/lumichera_media_ffmpeg",
+  "description": "Managed FFmpeg video probe, preview frame extraction, and HLS transcoding plugin for Lumichera.",
+  "icon": "icon.png",
+  "protocol_version": "1",
+  "media_protocol_version": "1",
+  "mode": "managed",
+  "compatibility": {
+    "os": [
+      "windows"
+    ],
+    "arch": [
+      "amd64"
+    ],
+    "min_service_version": "1.5.0"
+  },
+  "health": {
+    "interval_sec": 15,
+    "timeout_sec": 5,
+    "ready_timeout_sec": 30
+  },
+  "runtime": {
+    "env_type": "binary",
+    "command": "media-plugin-ffmpeg.exe",
+    "args": [
+      "--port",
+      "${PORT}",
+      "--bootstrap-stdin"
+    ],
+    "check_args": [
+      "--check"
+    ],
+    "required_files": [
+      "media-plugin-ffmpeg.exe",
+      "avcodec-61.dll",
+      "avdevice-61.dll",
+      "avfilter-10.dll",
+      "avformat-61.dll",
+      "avutil-59.dll",
+      "swresample-5.dll",
+      "swscale-8.dll"
+    ],
+    "auto_start": true
+  },
+  "transport": {
+    "protocol": "grpc",
+    "version": "1",
+    "security": "mtls"
+  }
+}

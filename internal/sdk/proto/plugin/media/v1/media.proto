@@ -1,0 +1,215 @@
+syntax = "proto3";
+
+package lumichera.plugin.media.v1;
+
+option go_package = "lumichera_service/proto/plugin/media/v1;mediav1";
+
+// ---------------------------------------------------------------------------
+// 公共媒体数据结构
+// ---------------------------------------------------------------------------
+
+message VideoCapabilities {
+  repeated string input_containers = 1;
+  repeated string input_video_codecs = 2;
+  repeated string input_audio_codecs = 3;
+  repeated string output_containers = 4;
+  repeated string video_encoders = 5;
+  repeated string pixel_formats = 6;
+  repeated string hardware_types = 7;
+  repeated string operations = 8;
+  repeated string frame_output_formats = 9;
+  string cache_epoch = 10;
+}
+
+message ImageCapabilities {
+  repeated string input_formats = 1;
+  repeated string output_formats = 2;
+  bool supports_auto_orient = 3;
+  repeated string operations = 4;
+  string cache_epoch = 5;
+}
+
+// SourceDescriptor 由宿主为当前插件会话创建的受限读取句柄描述（不暴露宿主任意本地路径）。
+message SourceDescriptor {
+  string source_handle = 1;
+  int64 size_bytes = 2;
+  string mime_type = 3;
+  string file_name = 4;
+  bool supports_seek = 5;
+  int64 max_read_chunk_bytes = 6;
+  int64 expires_at_unix_ms = 7;
+}
+
+// GPUDispatchHints 由宿主随业务 RPC 透传给托管媒体插件的调度与降级偏好（宿主不预占 GPU）。
+message GPUDispatchHints {
+  string task_id = 1;
+  int32 priority = 2;
+  int64 acquire_deadline_unix_ms = 3;
+  int64 task_deadline_unix_ms = 4;
+  repeated string video_codec_priority = 5;
+  // task_token 仅在 enforce 模式且目标实例获 GPU 授权时签发；禁止写入日志或错误消息。
+  string task_token = 6;
+}
+
+// ---------------------------------------------------------------------------
+// 宿主 -> 托管媒体插件服务（正向 mTLS）
+// ---------------------------------------------------------------------------
+
+message GetCapabilitiesRequest {}
+
+message GetCapabilitiesResponse {
+  string media_protocol_version = 1;
+  string plugin_id = 2;
+  string version = 3;
+  int32 max_concurrency = 4;
+  VideoCapabilities video = 5;
+  ImageCapabilities image = 6;
+  repeated string available_hardware_devices = 7;
+}
+
+message ConfigureSessionRequest {
+  // gpu_scheduler_mode 取值："off" / "observe" / "enforce"（维护窗口重启生效，进程内不变）。
+  string gpu_scheduler_mode = 1;
+  // 已按第 7.3 节零值兼容策略归一化后的硬件/软件并发上限。
+  int32 video_hw_concurrency = 2;
+  int32 video_sw_concurrency = 3;
+  bool gpu_authorized = 4;
+}
+
+message ConfigureSessionResponse {
+  bool accepted = 1;
+}
+
+message ProbeRequest {
+  SourceDescriptor source = 1;
+  GPUDispatchHints hints = 2;
+}
+
+message ProbeResponse {
+  double duration_seconds = 1;
+  string video_codec = 2;
+  string audio_codec = 3;
+  int32 width = 4;
+  int32 height = 5;
+  double rotation_degrees = 6;
+  int64 bit_rate = 7;
+  double fps = 8;
+  string provider_version = 9;
+  string cache_epoch = 10;
+}
+
+message ExtractFrameRequest {
+  SourceDescriptor source = 1;
+  int32 timestamp_seconds = 2;
+  string preferred_output_format = 3;
+  bool allow_lossless_fallback = 4;
+  int32 quality = 5;
+  GPUDispatchHints hints = 6;
+}
+
+message ExtractFrameHeader {
+  string format = 1;
+  int32 width = 2;
+  int32 height = 3;
+  bool rotation_applied = 4;
+  string provider_version = 5;
+}
+
+message ExtractFrameChunk {
+  oneof payload {
+    ExtractFrameHeader header = 1;
+    bytes data = 2;
+  }
+}
+
+message TranscodeSegmentRequest {
+  SourceDescriptor source = 1;
+  int32 index = 2;
+  int32 start_time_seconds = 3;
+  int32 duration_seconds = 4;
+  string target_codec = 5;
+  string output_container = 6;
+  string width = 7;
+  string height = 8;
+  int32 fps = 9;
+  int64 bit_rate = 10;
+  GPUDispatchHints hints = 11;
+}
+
+message TranscodeSegmentHeader {
+  bool used_hardware = 1;
+  string hardware_device = 2;
+  string provider_version = 3;
+}
+
+message TranscodeSegmentFooter {
+  int64 bytes_written = 1;
+}
+
+message TranscodeSegmentChunk {
+  oneof payload {
+    TranscodeSegmentHeader header = 1;
+    bytes data = 2;
+    TranscodeSegmentFooter footer = 3;
+  }
+}
+
+message GenerateThumbnailRequest {
+  SourceDescriptor source = 1;
+  string output_format = 2;
+  int32 width = 3;
+  int32 quality = 4;
+  bool auto_orient = 5;
+}
+
+message GenerateThumbnailHeader {
+  string output_format = 1;
+  int32 width = 2;
+  int32 height = 3;
+  string provider_version = 4;
+}
+
+message GenerateThumbnailChunk {
+  oneof payload {
+    GenerateThumbnailHeader header = 1;
+    bytes data = 2;
+  }
+}
+
+service MediaProcessor {
+  rpc GetCapabilities(GetCapabilitiesRequest) returns (GetCapabilitiesResponse);
+  rpc ConfigureSession(ConfigureSessionRequest) returns (ConfigureSessionResponse);
+  rpc Probe(ProbeRequest) returns (ProbeResponse);
+  rpc ExtractFrame(ExtractFrameRequest) returns (stream ExtractFrameChunk);
+  rpc TranscodeSegment(TranscodeSegmentRequest) returns (stream TranscodeSegmentChunk);
+  rpc GenerateThumbnail(GenerateThumbnailRequest) returns (stream GenerateThumbnailChunk);
+}
+
+// ---------------------------------------------------------------------------
+// 托管媒体插件 -> 宿主反向 mTLS 回调源读取代理
+// ---------------------------------------------------------------------------
+
+message ReadAtRequest {
+  string source_handle = 1;
+  int64 offset = 2;
+  int32 length = 3;
+}
+
+message ReadAtResponse {
+  bytes data = 1;
+  bool eof = 2;
+  int64 total_size = 3;
+}
+
+message ReleaseSourceRequest {
+  string source_handle = 1;
+}
+
+message ReleaseSourceResponse {
+  bool released = 1;
+}
+
+service MediaSource {
+  rpc ReadAt(ReadAtRequest) returns (ReadAtResponse);
+  rpc ReleaseSource(ReleaseSourceRequest) returns (ReleaseSourceResponse);
+}

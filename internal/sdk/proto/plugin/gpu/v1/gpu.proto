@@ -1,0 +1,200 @@
+syntax = "proto3";
+
+package lumichera.plugin.gpu.v1;
+
+option go_package = "lumichera_service/proto/plugin/gpu/v1;gpuv1";
+
+// ---------------------------------------------------------------------------
+// host.gpu.v1 公共资源模型（反向 mTLS 与受保护本机 IPC 共享同一契约）
+// ---------------------------------------------------------------------------
+
+message ResourceQuota {
+  int64 vram_bytes = 1;
+  int32 video_slots = 2;
+  int32 decode_slots = 3;
+  int32 encode_slots = 4;
+  int32 compute_slots = 5;
+  int32 load_slots = 6;
+}
+
+message GPUDeviceCapability {
+  string device_id = 1;
+  string backend = 2;
+  string budget_mode = 3;
+  int64 allocatable_vram_bytes = 4;
+  int64 safety_margin_bytes = 5;
+  int32 max_video_concurrency = 6;
+  int32 max_decode_slots = 7;
+  int32 max_encode_slots = 8;
+  int32 max_compute_slots = 9;
+  int32 max_load_slots = 10;
+  bool healthy = 11;
+  string device_uuid = 12;
+  string pci_bus_id = 13;
+  int32 visible_index = 14;
+}
+
+message LeaseInfo {
+  string lease_id = 1;
+  uint64 host_generation = 2;
+  string session_id = 3;
+  string device_id = 4;
+  string owner_type = 5;
+  string owner_id = 6;
+  string workload = 7;
+  bool is_resident = 8;
+  ResourceQuota quota = 9;
+  uint64 quota_version = 10;
+  uint64 auth_version = 11;
+  int64 expires_at_unix_ms = 12;
+  // 客户端必须以相对剩余时长配合本地单调时钟判定租约有效性，禁止用墙钟推导。
+  int64 ttl_remaining_ms = 13;
+  uint64 model_load_generation = 14;
+  string model_state = 15;
+  string device_uuid = 16;
+  string pci_bus_id = 17;
+  int32 visible_index = 18;
+}
+
+message GetGPUCapabilitiesRequest {}
+
+message GetGPUCapabilitiesResponse {
+  string protocol_version = 1;
+  string mode = 2;
+  uint64 host_generation = 3;
+  repeated string supported_ops = 4;
+  repeated GPUDeviceCapability devices = 5;
+}
+
+message AcquireRequest {
+  string request_id = 1;
+  string task_id = 2;
+  string task_token = 3;
+  string owner_type = 4;
+  string owner_id = 5;
+  string workload = 6;
+  int32 priority = 7;
+  repeated string candidate_devices = 8;
+  ResourceQuota quota = 9;
+  bool allow_software_fallback = 10;
+  bool is_resident = 11;
+  int64 acquire_deadline_unix_ms = 12;
+  int64 task_deadline_unix_ms = 13;
+  int64 lease_ttl_ms = 14;
+  uint64 model_load_generation = 15;
+  string dependent_model_lease_id = 16;
+  uint64 dependent_load_generation = 17;
+}
+
+message AcquireResponse {
+  LeaseInfo lease = 1;
+}
+
+message CancelRequest {
+  string request_id = 1;
+}
+
+message CancelResponse {
+  bool canceled = 1;
+  bool already_granted = 2;
+  LeaseInfo lease = 3;
+}
+
+message RenewRequest {
+  string op_id = 1;
+  string lease_id = 2;
+  int64 lease_ttl_ms = 3;
+  // 可选驻留显存观测自报（不改变租约配额或期限）。
+  uint64 expected_quota_version = 4;
+  uint64 report_seq = 5;
+  int64 reported_resident_bytes = 6;
+}
+
+message RenewResponse {
+  int64 expires_at_unix_ms = 1;
+  int64 ttl_remaining_ms = 2;
+  uint64 quota_version = 3;
+}
+
+message ResizeRequest {
+  string op_id = 1;
+  string lease_id = 2;
+  uint64 expected_quota_version = 3;
+  ResourceQuota target_quota = 4;
+  // 模型就绪确认或卸载登记参数。
+  uint64 model_load_generation = 5;
+  string target_model_state = 6;
+  string process_lease_id = 7;
+  uint64 expected_process_quota_version = 8;
+  int64 process_resident_delta_bytes = 9;
+}
+
+message ResizeResponse {
+  LeaseInfo lease = 1;
+  LeaseInfo process_lease = 2;
+}
+
+message ReleaseRequest {
+  string op_id = 1;
+  string lease_id = 2;
+  uint64 expected_quota_version = 3;
+  // 可选：同实例同进程同卡临时显存原子转常驻参数。
+  int64 transfer_bytes = 4;
+  string target_lease_id = 5;
+  uint64 expected_target_quota_version = 6;
+  int64 target_max_resident_bytes = 7;
+}
+
+message ReleaseResponse {
+  bool released = 1;
+  uint64 source_quota_version = 2;
+  LeaseInfo target_lease = 3;
+}
+
+message ReportUsageRequest {
+  string stage_id = 1;
+  uint64 seq = 2;
+  string event_type = 3; // start / update / end
+  string device_id = 4;
+  string workload = 5;
+  ResourceQuota quota = 6;
+  int64 timestamp_unix_ms = 7;
+}
+
+message ReportUsageResponse {
+  bool accepted = 1;
+}
+
+message HandoffMapping {
+  string old_lease_id = 1;
+  string new_lease_id = 2;
+  uint64 old_generation = 3;
+  uint64 new_generation = 4;
+}
+
+message ReconcileRequest {
+  string op_id = 1;
+  uint64 previous_host_generation = 2;
+  string previous_session_id = 3;
+  repeated string claimed_lease_ids = 4;
+  bool in_flight_drained = 5;
+}
+
+message ReconcileResponse {
+  string op_status = 1; // completed / recovered_paused
+  repeated HandoffMapping mappings = 2;
+  repeated LeaseInfo leases = 3;
+}
+
+// HostGPU 是宿主暴露给授权托管插件的反向 mTLS GPU 调度服务。
+// 宿主等待业务 RPC 响应时须并发处理本服务请求，互不阻塞。
+service HostGPU {
+  rpc GetCapabilities(GetGPUCapabilitiesRequest) returns (GetGPUCapabilitiesResponse);
+  rpc Acquire(AcquireRequest) returns (AcquireResponse);
+  rpc Cancel(CancelRequest) returns (CancelResponse);
+  rpc Renew(RenewRequest) returns (RenewResponse);
+  rpc Resize(ResizeRequest) returns (ResizeResponse);
+  rpc Release(ReleaseRequest) returns (ReleaseResponse);
+  rpc ReportUsage(ReportUsageRequest) returns (ReportUsageResponse);
+  rpc Reconcile(ReconcileRequest) returns (ReconcileResponse);
+}

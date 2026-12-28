@@ -1,0 +1,24 @@
+Third-Party Notices
+===================
+
+FFmpeg 7.0.2 (n7.0.2)
+---------------------
+This package bundles FFmpeg 7.0.2 shared libraries:
+  libavcodec, libavdevice, libavfilter, libavformat,
+  libavutil, libswresample, libswscale.
+
+Upstream source: https://ffmpeg.org/releases/ffmpeg-7.0.2.tar.xz
+License text:    see FFMPEG-LICENSE.txt in this package.
+
+FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.
+
+The release builds are compiled with GPLv3-compatible options
+(--enable-gpl --enable-version3):
+
+* Linux (linux/amd64): built from the upstream tarball above using the
+  configure flags in scripts/build-ffmpeg-linux.sh in this repository.
+* Windows (windows/amd64): FFmpeg 7.0.2 "full_build-shared" from
+  https://github.com/GyanD/codexffmpeg/releases/tag/7.0.2 (build scripts at
+  https://github.com/GyanD/codexffmpeg).
+
+Corresponding source code is available from the upstream URL above.
