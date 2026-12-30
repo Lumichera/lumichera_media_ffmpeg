@@ -9,7 +9,7 @@ name: Release
 #   - workflow_dispatch with an explicit existing tag (for publishing a tag that
 #     already exists)
 #
-# Before publishing, the release acceptance checklist (§8 / §8.5) must be
+# Before publishing, the release acceptance checklist (§8 Managed MediaProcessing / §8 发布验收) must be
 # completed for the target host platform.
 
 on:

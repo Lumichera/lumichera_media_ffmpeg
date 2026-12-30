@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -280,6 +281,48 @@ func TestManifestRejectsForbiddenFields(t *testing.T) {
 			}
 			if _, _, err := loadBaseManifest(path); err == nil {
 				t.Fatalf("expected manifest rejection for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestManifestRejectsConfigSchema(t *testing.T) {
+	raw, err := os.ReadFile(repoManifestPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		value any
+	}{
+		{"path", "config.schema.json"},
+		{"empty string", ""},
+		{"null", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var m map[string]any
+			if err := json.Unmarshal(raw, &m); err != nil {
+				t.Fatal(err)
+			}
+			m["config_schema"] = tc.value
+			if required, ok := m["runtime"].(map[string]any)["required_files"].([]any); ok && tc.value == "config.schema.json" {
+				m["runtime"].(map[string]any)["required_files"] = append(required, "config.schema.json")
+			}
+			data, err := json.MarshalIndent(m, "", "  ")
+			if err != nil {
+				t.Fatal(err)
+			}
+			data = append(data, '\n')
+			path := filepath.Join(t.TempDir(), "manifest.json")
+			if err := os.WriteFile(path, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = loadBaseManifest(path)
+			if err == nil {
+				t.Fatalf("expected manifest rejection for config_schema")
+			}
+			if !strings.Contains(err.Error(), "config_schema") || !strings.Contains(err.Error(), "MediaProcessing") {
+				t.Fatalf("error must explain MediaProcessing does not support config_schema, got %q", err)
 			}
 		})
 	}

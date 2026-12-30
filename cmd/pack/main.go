@@ -360,6 +360,9 @@ func loadBaseManifest(path string) (*baseManifest, map[string]any, error) {
 			return nil, nil, fmt.Errorf("non-storage manifest must not declare %s", forbidden)
 		}
 	}
+	if _, ok := raw["config_schema"]; ok {
+		return nil, nil, errors.New("MediaProcessing manifest does not support config_schema")
+	}
 
 	compat, ok := raw["compatibility"].(map[string]any)
 	if !ok {
@@ -462,15 +465,6 @@ func loadBaseManifest(path string) (*baseManifest, map[string]any, error) {
 	}
 	if m.Transport.Protocol != "grpc" || m.Transport.Version != "1" || m.Transport.Security != "mtls" {
 		return nil, nil, fmt.Errorf("transport must be grpc/1/mtls, got %s/%s/%s", m.Transport.Protocol, m.Transport.Version, m.Transport.Security)
-	}
-
-	if schemaPath, ok := raw["config_schema"].(string); ok && schemaPath != "" {
-		if err := validateRelativePackagePath("config_schema", schemaPath); err != nil {
-			return nil, nil, err
-		}
-		if !contains(m.Runtime.RequiredFiles, schemaPath) {
-			return nil, nil, errors.New("runtime.required_files must include config_schema when declared")
-		}
 	}
 
 	return m, raw, nil

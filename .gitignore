@@ -3,3 +3,4 @@ dev/
 *.test
 *.out
 dist/
+GUIDE_COMPATIBILITY_REVIEW.md
